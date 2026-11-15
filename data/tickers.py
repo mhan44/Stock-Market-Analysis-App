@@ -1,5 +1,6 @@
 """
-Description: Generates ~1500 ticker names and creates a text file to use for data extraction from Alpaca
+Description: Generates ~700 ticker symbols from the S&P of 2016 and 2026 from a forked pyQ project and Wikipedia, respectively. 
+Creates a text file of the combined smybols to use for data extraction
 """ 
 import pandas as pd
 from pathlib import Path
@@ -35,27 +36,24 @@ sp500_2016 = clean_symbols(sp500_2016)
 sp500["in_current"] = True
 sp500_2016["in_2016"] = True
 
-#5. Outer join retains symbols from either source
+#5. Outer join dataframes to retain ticker symbols from either source
 combined = pd.merge(sp500, sp500_2016, on="Symbol", how="outer")
                     
-#6. Fill missing membership indicators, combine lists
+#6. Fill missing membership indicators and combine sets
 combined[["in_2016", "in_current"]] = (combined[["in_2016", "in_current"]].fillna(False).astype(bool))
 combined = combined.sort_values("Symbol").reset_index(drop=True)
 symbols = combined["Symbol"].tolist()
 
-#7. Write to .txt file
+#7. Write to .txt file the final ticker symbol list of exclusive stocks from 2016 and 2026
 output = Path("./sp500_merged.txt")
 output.parent.mkdir(parents=True, exist_ok=True)
 output.write_text("\n".join(symbols) + "\n", encoding="utf-8")
-
-#Source info reference
-combined.to_csv("./sp500_merged.csv", index=False)
+combined.to_csv("./sp500_merged.csv", index=False) #Reference dataset including source information (2016, 2026, or both)
 
 #8. Final merged SP500 summary
+print("================================================================")
 print(f"2016 symbols: {len(sp500_2016)}")
 print(f"Current symbols: {len(sp500)}")
 print(f"Combined unique symbols: {len(symbols)}")
 print(f"Saved {len(symbols)} symbols to {output.resolve()}")
-
-#================================================================================================================================
-#9. Randomly select 800 tickers from Alpaca
+print("================================================================")
