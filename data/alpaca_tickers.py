@@ -1,5 +1,6 @@
 """
-Description: Generates a list of 1000 random tickers from the Alpaca Trading API that don't already exist in the combined sp500 list.   
+Description: Generates a list of 1000 random tickers from the Alpaca Trading API that don't already exist in the combined sp500 list. 
+Combines both sets to produce a final set of unique symbols.  
 """
 import requests
 import random
