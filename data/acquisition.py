@@ -120,7 +120,7 @@ def download_year(symbol, year):
 """
 #Calculate current size of dataset
 stored_bytes = sum(p.stat().st_size for p in OUTPUT.rglob("*.parquet"))
-print(f"Starting {len(symbols)} symbols; existing data: {(1000**3):.2f} GB")
+print(f"Starting {len(symbols)} symbols; existing data: {stored_bytes / (1000**3):.2f} GB")
 
 for i, symbol in enumerate(symbols, start=1):
     for year in range(START_YEAR, END_YEAR + 1):
@@ -164,7 +164,7 @@ for i, symbol in enumerate(symbols, start=1):
             print(
                 f"[{i}/{len(symbols)}] {symbol} {year}: "
                 f"{len(df):,} bars | "
-                f"{stored_bytes / (1024**3):.2f} GiB"
+                f"{stored_bytes / (1000**3):.2f} GB"
             )
 
         except Exception as e:
