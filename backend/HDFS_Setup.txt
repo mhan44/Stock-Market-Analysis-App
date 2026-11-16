@@ -1,0 +1,99 @@
+Description: Instructions for installing and configuring Apache Hadoop HDFS in an Ubuntu Linux environment using WSL2 on Windows.
+This environment provides distributed storage for phase 2 of the stock market analysis application. 
+Command to start Ubuntu on windows: wsl -d Ubuntu
+Command to check if HDFS is running in Ubuntu: jbs
+Commands to start namenode and datanode: 
+    hdfs --daemon start namenode 
+    hdfs --daemon start datanode
+
+
+1. If using windows, intsall Ubuntu using wsl: 
+wsl --install -d Ubuntu
+
+2. Open Ubuntu -> 
+sudo apt update
+sudo apt upgrade -y
+
+3. Install Java in Ubuntu
+sudo apt install -y openjdk-17-jdk wget tar
+
+4. Install Hadoop in Ubuntu /~
+wget https://dlcdn.apache.org/hadoop/common/hadoop-3.5.0/hadoop-3.5.0.tar.gz
+
+5. Extract Hadoop
+tar -xzf hadoop-3.5.0.tar.gz
+mv hadoop-3.5.0 hadoop
+rm hadoop-3.5.0.tar.gz
+
+6. Configure bash paths and environment variables
+sudo apt install nano
+nano ~/.bashrc
+
+add to ~/.bashrc: 
+export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+export HADOOP_HOME=$HOME/hadoop
+export HADOOP_CONF_DIR=$HADOOP_HOME/etc/hadoop
+export PATH=$PATH:$HADOOP_HOME/bin:$HADOOP_HOME/sbin
+
+source ~/.bashrc
+
+7. Configure Hadoop
+echo "export JAVA_HOME=$JAVA_HOME" >> "$HADOOP_HOME/etc/hadoop/hadoop-env.sh"
+
+8. Verify Hadoop
+hadoop version
+
+9. Configure HDFS
+nano $HADOOP_HOME/etc/hadoop/core-site.xml
+
+replace:
+<configuration>
+    <property>
+        <name>fs.defaultFS</name>
+        <value>hdfs://localhost:9000</value>
+    </property>
+</configuration>
+
+10. Create namenode and datanode directories
+mkdir -p ~/hdfs/namenode ~/hdfs/datanode
+
+11. Configure hdfs-site
+nano $HADOOP_HOME/etc/hadoop/hdfs-site.xml
+
+replace:
+<configuration>
+    <property>
+        <name>dfs.replication</name>
+        <value>1</value>
+    </property>
+
+    <property>
+        <name>dfs.namenode.name.dir</name>
+        <value>file:///home/mhan4/hdfs/namenode</value>
+    </property>
+
+    <property>
+        <name>dfs.datanode.data.dir</name>
+        <value>file:///home/mhan4/hdfs/datanode</value>
+    </property>
+</configuration>
+
+12. Initialie and start hdfs, format only on initialization for a new HDFS filesystem
+hdfs namenode -format
+hdfs --daemon start namenode
+hdfs --daemon start datanode
+
+13. Verify hdfs with
+hdfs dfsadmin -report
+
+and visit http://localhost:9870/ 
+
+14. Create directory for raw stock data and upload the data.
+hdfs dfs -mkdir -p /stocks/raw
+hdfs dfs -put /mnt/e/DATA603/Stock-Market-Analysis-App/data/alpaca_data /stocks/raw/
+
+15. Verify upload
+hdfs dfs -ls /stocks/raw/alpaca_data
+hdfs dfs -count -h /stocks/raw/alpaca_data
+
+16. 
