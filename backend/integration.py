@@ -24,4 +24,43 @@ df = (spark.read.option("basePath", HDFS_INPUT).parquet(f"{HDFS_INPUT}/symbol=AA
 df.printSchema() #print schema
 df.show(5, truncate=False) #print 5 records 
 
-#3. 
+#3. Validation, cleaning
+important_features = ["symbol", "timestamp", "open", "high", "low", "close", "volume"]
+
+#Count null values
+df.select([F.sum(F.col(c).isNull().cast("int")).alias(c) for c in important_features]).show()
+
+#Count duplicate timestamp bars
+duplicates = (df.groupBy("symbol", "timestamp").count().filter(F.col("count") > 1))
+print("Duplicate timestamp groups:", duplicates.count())
+
+#Drop null values for important features
+df_clean = df.dropna(subset=important_features)
+
+#Remove nulls from prices
+for c in ["open", "high", "low", "close"]: df_clean = df_clean.filter(~F.isnan(F.col(c)))
+
+#Remove records with invalid/inconsistent price values; no negative prices or volume, high must be the max, low must be min
+df_clean = df_clean.filter(
+    (F.col("open") > 0) &
+    (F.col("high") > 0) &
+    (F.col("low") > 0) &
+    (F.col("close") > 0) &
+    (F.col("volume") >= 0) &
+    (F.col("high") >= F.greatest("open", "low", "close")) &
+    (F.col("low") <= F.least("open", "high", "close"))
+)
+
+#Drop duplicate records of minute bars
+df_clean = df_clean.dropDuplicates(["symbol", "timestamp"])
+
+#Compare record counts
+original_count = df.count()
+clean_count = df_clean.count()
+
+print(f"Original records: {original_count:,}")
+print(f"Cleaned records: {clean_count:,}")
+print(f"Removed records: {original_count - clean_count:,}")
+
+#Display cleaned records
+df_clean.show(5, truncate=False)
