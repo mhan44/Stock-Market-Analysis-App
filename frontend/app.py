@@ -16,6 +16,16 @@ st.caption("DATA 603 - Historical stock market analysis and predictions using Py
 DATA_DIR = Path(__file__).resolve().parent / "data"
 HISTORY_PATH = DATA_DIR / "stock_history.csv"
 PREDICTIONS_PATH = DATA_DIR / "predictions.csv"
+ANNUAL_PATH = DATA_DIR / "annual_returns.csv" #Load annual stock returns
+
+@st.cache_data
+def load_annual_returns(path, modified_time):
+    return pd.read_csv(path, parse_dates=["trade_date"])
+
+if ANNUAL_PATH.exists():
+    annual_returns = load_annual_returns(str(ANNUAL_PATH), ANNUAL_PATH.stat().st_mtime)
+else:
+    annual_returns = pd.DataFrame()
 
 @st.cache_data
 def load_history(path, modified_time):
@@ -47,6 +57,11 @@ symbol = st.sidebar.text_input(
     placeholder="e.g. AAPL, MSFT, NVDA"
 ).strip().upper()
 
+owns_stock = st.sidebar.checkbox(
+    "I currently own this stock",
+    value=True
+)
+
 if not symbol:
     st.warning("Please enter a stock symbol.")
     st.stop()
@@ -72,7 +87,7 @@ overview_tab, chart_tab, ranking_tab, methodology_tab = st.tabs([
 #5. Overview
 with overview_tab:
     st.header(f"{symbol} — Stock Analysis")
-    st.subheader("Five-Trading-Session Forecast")
+    st.subheader("Five-Trading-Day Forecast")
 
     stock_prediction = predictions[predictions["symbol"] == symbol] if not predictions.empty else pd.DataFrame()
 
@@ -82,10 +97,12 @@ with overview_tab:
     else:
         result = stock_prediction.iloc[0]
 
-        direction = "Increase" if result["predicted_direction"] == 1.0 else "Flat / Decrease"
+        predicted_direction = result["predicted_direction"]
         return_5d = result["predicted_return_5d_percent"]
         future_close = result["predicted_close_5d"]
         prediction_date = result["prediction_date"]
+
+        direction = "Increase" if predicted_direction == 1.0 else "Flat / Decrease"
 
         col1, col2, col3 = st.columns(3)
 
@@ -100,13 +117,54 @@ with overview_tab:
 
         st.caption(
             f"Prediction based on historical data through {prediction_date:%Y-%m-%d}. "
-            "The forecast is for five subsequent trading sessions, not a real-time prediction."
+            "The forecast is for five subsequent trading days."
         )
 
         if prediction_date.date() != latest_date.date():
             st.warning("The prediction date and historical chart's latest date do not match. Regenerate the exported datasets.")
 
-        st.info("Buy/Sell/Keep recommendations will be implemented in Step 4.")
+        #Recommendation logic: Combine classifier and regressor predictions
+        if pd.isna(predicted_direction) or pd.isna(return_5d):
+            recommendation = "Unavailable"
+            explanation = "Insufficient model prediction data."
+
+        elif predicted_direction == 1.0 and return_5d > 0:
+            if return_5d >= 2:
+                recommendation = "Increase" if owns_stock else "Buy"
+                explanation = "Both models predict an increase, with an expected return of at least 2%."
+
+            else:
+                recommendation = "Keep" if owns_stock else "Wait"
+                explanation = "Both models predict an increase, but the expected return is relatively small."
+
+        elif predicted_direction == 0.0 and return_5d <= 0:
+            if return_5d <= -5:
+                recommendation = "Sell" if owns_stock else "Avoid"
+                explanation = "Both models indicate a decrease, with an expected loss of at least 5%."
+
+            elif return_5d <= -2:
+                recommendation = "Reduce" if owns_stock else "Avoid"
+                explanation = "Both models indicate a decrease, with an expected loss between 2% and 5%."
+
+            else:
+                recommendation = "Keep" if owns_stock else "Wait"
+                explanation = "Both models indicate a relatively small decrease or no change."
+
+        else:
+            recommendation = "Keep" if owns_stock else "Wait"
+            explanation = "The classifier and regressor disagree, so the recommendation is conservative."
+
+        #Display final recommendation
+        st.divider()
+        st.subheader("Model Recommendation")
+
+        st.metric("Recommended Action", recommendation)
+        st.write(f"**Reason:** {explanation}")
+
+        st.warning(
+            "This recommendation is generated using experimental machine learning models "
+            "and simplified decision rules. It is not financial advice."
+        )
 
     st.divider()
 
@@ -120,6 +178,39 @@ with overview_tab:
 
     with col3:
         st.metric("Available Historical Records", f"{len(stock_data):,}")
+
+        #Historical one-year return
+    st.divider()
+    st.subheader("Annual Stock Performance")
+
+    annual_stock = annual_returns[annual_returns["symbol"] == symbol] if not annual_returns.empty else pd.DataFrame()
+
+    if annual_stock.empty:
+        st.info("Historical one-year return unavailable for this stock.")
+
+    else:
+        historical_return = annual_stock.iloc[0]["annual_return_percent"]
+
+        st.metric(
+            "Historical 1-Year Price Return",
+            f"{historical_return:+.2f}%"
+        )
+
+    #Illustrative annualized forecast from predicted five-day return
+    if not stock_prediction.empty:
+        if pd.notna(return_5d) and return_5d > -100:
+            annualized_return = 100.0 * ((1.0 + return_5d / 100.0) ** (252.0 / 5.0) - 1.0)
+
+            with st.expander("Illustrative Annualized Model Forecast"):
+                st.metric(
+                    "Estimated Annual Yield",
+                    f"{annualized_return:+,.2f}%"
+                )
+
+                st.warning(
+                    "Estimate assumes the predicted 5d return repeats "
+                    "and compounds over 252 trading days (purely hypothetical)."
+                )
 
 #6. Historical prices
 with chart_tab:
@@ -167,9 +258,55 @@ with chart_tab:
 #7. Rankings
 with ranking_tab:
     st.header("Stock Performance Rankings")
+    st.caption("Ranked by historical price return over approximately 252 trading days.")
 
-    st.subheader("Top 5 Best Performing Stocks")
-    st.subheader("Top 5 Worst Performing Stocks")
+    if annual_returns.empty:
+        st.info("Annual performance data unavailable. Run annual_returns.py first.")
+
+    else:
+        #Top 5 highest historical annual returns
+        best_5 = annual_returns.nlargest(5, "annual_return_percent").copy()
+
+        #Top 5 lowest historical annual returns
+        worst_5 = annual_returns.nsmallest(5, "annual_return_percent").copy()
+
+        #Format results for display
+        for dataset in [best_5, worst_5]:
+            dataset["annual_return_percent"] = dataset["annual_return_percent"].map(
+                lambda value: f"{value:+.2f}%"
+            )
+
+        col1, col2 = st.columns(2)
+
+        with col1:
+            st.subheader("Top 5 Best Performing Stocks")
+
+            st.dataframe(
+                best_5[["symbol", "annual_return_percent"]].rename(
+                    columns={
+                        "symbol": "Stock",
+                        "annual_return_percent": "1-Year Return"
+                    }
+                ),
+                hide_index=True
+            )
+
+        with col2:
+            st.subheader("Top 5 Worst Performing Stocks")
+
+            st.dataframe(
+                worst_5[["symbol", "annual_return_percent"]].rename(
+                    columns={
+                        "symbol": "Stock",
+                        "annual_return_percent": "1-Year Return"
+                    }
+                ),
+                hide_index=True
+            )
+
+    st.caption(
+        "Ranked by historical price returns, not predicted returns (excluded stocks without enough history)."
+    )
 
 #8. Model information
 with methodology_tab:
@@ -182,6 +319,5 @@ with methodology_tab:
     st.write("**Validation period:** 2023–2024")
 
     st.warning(
-        "Predictions are experimental and should not be "
-        "interpreted as reliable investment advice."
+        "Predictions are experimental and produced for educational purposes only."
     )

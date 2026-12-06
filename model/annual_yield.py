@@ -27,35 +27,33 @@ daily = spark.read.parquet(HDFS_DAILY)
 
 #2. Chronological window per stock
 chronological = (Window.partitionBy("symbol").orderBy("trade_date"))
-
 latest_first = (Window.partitionBy("symbol").orderBy(F.col("trade_date").desc()))
+latest_date = daily.agg(F.max("trade_date")).first()[0]
 
-#3. Calculate historical one-year price return
+#3. Calculate historical one-year price returns
 annual = (
     daily
-    .withColumn(
-        "close_252_sessions_ago",
-        F.lag("close", 252).over(chronological)
+    .withColumn("previous_1y_close", F.lag("close", 252).over(chronological))
+    .withColumn("previous_1y_date", F.lag("trade_date", 252).over(chronological))
+    .withColumn("days_between", F.datediff("trade_date", "previous_1y_date"))
+    .withColumn("latest_rank", F.row_number().over(latest_first))
+    .filter(
+        (F.col("latest_rank") == 1)
+        & (F.col("previous_1y_close") > 0)
+        & (F.col("days_between").between(340, 390))
+        & (F.col("trade_date") >= F.date_sub(F.lit(latest_date), 7))
     )
     .withColumn(
         "annual_return_percent",
-        100.0 * (
-            F.col("close") /
-            F.col("close_252_sessions_ago") - 1.0
-        )
-    )
-    .withColumn(
-        "row_num",
-        F.row_number().over(latest_first)
-    )
-    .filter(
-        (F.col("row_num") == 1)
-        & (F.col("close_252_sessions_ago") > 0)
+        100.0 * (F.col("close") / F.col("previous_1y_close") - 1.0)
     )
     .select(
         "symbol",
         "trade_date",
         "close",
+        "previous_1y_close",
+        "previous_1y_date",
+        "days_between",
         "annual_return_percent"
     )
 )
@@ -84,6 +82,9 @@ columns = [
     "symbol",
     "trade_date",
     "close",
+    "previous_1y_close",
+    "previous_1y_date",
+    "days_between",
     "annual_return_percent"
 ]
 
