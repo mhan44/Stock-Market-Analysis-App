@@ -2,12 +2,31 @@
 Phase 5: Application frontend: interactive predictions and visualizations developed using Streamlit
 """
 
+from pathlib import Path
+import pandas as pd
+import plotly.express as px
 import streamlit as st
 
 #1. Page config
 st.set_page_config(page_title="Stock Market Analysis", layout="wide")
 st.title("Stock Market Analysis & Predictions")
 st.caption("DATA 603 - Historical stock market analysis and predictions using Python, Apache Spark, and MLlib")
+
+#2. Load historical stock data
+DATA_DIR = Path(__file__).resolve().parent / "data"
+HISTORY_PATH = DATA_DIR / "stock_history.csv"
+
+@st.cache_data
+def load_history(path, modified_time):
+    return pd.read_csv(path, parse_dates=["trade_date"])
+
+if not HISTORY_PATH.exists():
+    st.error("Historical dataset not found. Run export_history.py first.")
+    st.stop()
+
+history = load_history(str(HISTORY_PATH), HISTORY_PATH.stat().st_mtime)
+
+available_symbols = sorted(history["symbol"].dropna().unique())
 
 #3. Sidebar: Stock selection
 st.sidebar.header("Stock Selection")
@@ -21,6 +40,16 @@ symbol = st.sidebar.text_input(
 if not symbol:
     st.warning("Please enter a stock symbol.")
     st.stop()
+
+if symbol not in available_symbols:
+    st.warning(f"Stock symbol '{symbol}' was not found in the dataset.")
+    st.stop()
+
+#Retrieve selected stock's historical records
+stock_data = history[history["symbol"] == symbol].sort_values("trade_date").copy()
+latest = stock_data.iloc[-1]
+latest_close = latest["close"]
+latest_date = latest["trade_date"]
 
 #4. Dashboard navigation
 overview_tab, chart_tab, ranking_tab, methodology_tab = st.tabs([
@@ -40,11 +69,59 @@ with overview_tab:
         "the saved model outputs are connected."
     )
 
+    col1, col2, col3 = st.columns(3)
+
+    with col1:
+        st.metric("Latest Closing Price", f"${latest_close:,.2f}")
+
+    with col2:
+        st.metric("Last Trading Date", latest_date.strftime("%Y-%m-%d"))
+
+    with col3:
+        st.metric("Available Historical Records", f"{len(stock_data):,}")
+
 #6. Historical prices
 with chart_tab:
     st.header(f"{symbol} — Historical Stock Prices")
-    
-    st.info("Historical price chart will appear here.")
+
+    period = st.select_slider(
+        "Historical Period",
+        options=["1M", "3M", "6M", "1Y"],
+        value="1Y"
+    )
+
+    days = {
+        "1M": 31,
+        "3M": 92,
+        "6M": 183,
+        "1Y": 365
+    }
+
+    cutoff = latest_date - pd.Timedelta(days=days[period])
+    chart_data = stock_data[stock_data["trade_date"] >= cutoff]
+
+    fig = px.line(
+        chart_data,
+        x="trade_date",
+        y="close",
+        title=f"{symbol} Closing Price — {period}",
+        labels={
+            "trade_date": "Trading Date",
+            "close": "Closing Price (USD)"
+        }
+    )
+
+    fig.update_layout(hovermode="x unified")
+
+    st.plotly_chart(fig, use_container_width=True)
+
+    st.caption(f"Historical closing prices through {latest_date:%Y-%m-%d}. Data is not real-time.")
+
+    with st.expander("View Historical Records"):
+        st.dataframe(
+            stock_data.sort_values("trade_date", ascending=False).head(20),
+            hide_index=True
+        )
 
 #7. Rankings
 with ranking_tab:
@@ -53,7 +130,7 @@ with ranking_tab:
     st.subheader("Top 5 Best Performing Stocks")
     st.subheader("Top 5 Worst Performing Stocks")
 
-# 8. Model information
+#8. Model information
 with methodology_tab:
     st.header("Model Methodology")
 
