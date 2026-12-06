@@ -12,19 +12,29 @@ st.set_page_config(page_title="Stock Market Analysis", layout="wide")
 st.title("Stock Market Analysis & Predictions")
 st.caption("DATA 603 - Historical stock market analysis and predictions using Python, Apache Spark, and MLlib")
 
-#2. Load historical stock data
+#2. Load historical data and model predictions
 DATA_DIR = Path(__file__).resolve().parent / "data"
 HISTORY_PATH = DATA_DIR / "stock_history.csv"
+PREDICTIONS_PATH = DATA_DIR / "predictions.csv"
 
 @st.cache_data
 def load_history(path, modified_time):
     return pd.read_csv(path, parse_dates=["trade_date"])
+
+@st.cache_data
+def load_predictions(path, modified_time):
+    return pd.read_csv(path, parse_dates=["prediction_date"])
 
 if not HISTORY_PATH.exists():
     st.error("Historical dataset not found. Run export_history.py first.")
     st.stop()
 
 history = load_history(str(HISTORY_PATH), HISTORY_PATH.stat().st_mtime)
+
+if PREDICTIONS_PATH.exists():
+    predictions = load_predictions(str(PREDICTIONS_PATH), PREDICTIONS_PATH.stat().st_mtime)
+else:
+    predictions = pd.DataFrame()
 
 available_symbols = sorted(history["symbol"].dropna().unique())
 
@@ -64,10 +74,41 @@ with overview_tab:
     st.header(f"{symbol} — Stock Analysis")
     st.subheader("Five-Trading-Session Forecast")
 
-    st.info(
-        "Prediction results will appear here once "
-        "the saved model outputs are connected."
-    )
+    stock_prediction = predictions[predictions["symbol"] == symbol] if not predictions.empty else pd.DataFrame()
+
+    if stock_prediction.empty:
+        st.info("No prediction available for this stock. Run inference.py to generate predictions.")
+
+    else:
+        result = stock_prediction.iloc[0]
+
+        direction = "Increase" if result["predicted_direction"] == 1.0 else "Flat / Decrease"
+        return_5d = result["predicted_return_5d_percent"]
+        future_close = result["predicted_close_5d"]
+        prediction_date = result["prediction_date"]
+
+        col1, col2, col3 = st.columns(3)
+
+        with col1:
+            st.metric("Predicted Direction", direction)
+
+        with col2:
+            st.metric("Predicted 5-Day Return", f"{return_5d:+.2f}%")
+
+        with col3:
+            st.metric("Predicted Closing Price", f"${future_close:,.2f}")
+
+        st.caption(
+            f"Prediction based on historical data through {prediction_date:%Y-%m-%d}. "
+            "The forecast is for five subsequent trading sessions, not a real-time prediction."
+        )
+
+        if prediction_date.date() != latest_date.date():
+            st.warning("The prediction date and historical chart's latest date do not match. Regenerate the exported datasets.")
+
+        st.info("Buy/Sell/Keep recommendations will be implemented in Step 4.")
+
+    st.divider()
 
     col1, col2, col3 = st.columns(3)
 
@@ -136,7 +177,7 @@ with methodology_tab:
 
     st.write("**Classifier:** Gradient-Boosted Tree (GBTClassifier)")
     st.write("**Regressor:** Gradient-Boosted Tree (GBTRegressor)")
-    st.write("**Prediction horizon:** Five trading sessions")
+    st.write("**Prediction horizon:** Five trading sessions (days)")
     st.write("**Training period:** 2016–2022")
     st.write("**Validation period:** 2023–2024")
 
