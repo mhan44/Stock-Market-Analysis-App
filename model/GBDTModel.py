@@ -84,8 +84,17 @@ print(f"Validation classification AUC: {auc:.4f}")
 print(f"Validation classification accuracy: {accuracy:.4f}")
 
 #6. Gradient-boosted tree regressor
+#Experimental robust regression target
+train_robust = train.withColumn(
+    "return_5d_clipped",
+    F.greatest(
+        F.lit(-50.0),
+        F.least(F.col("return_5d_percent"), F.lit(50.0))
+    )
+)
+
 regressor = GBTRegressor(
-    labelCol="return_5d_percent",
+    labelCol="return_5d_clipped",
     featuresCol="features",
     maxIter=10,
     maxDepth=3,
@@ -97,7 +106,7 @@ regressor = GBTRegressor(
 regressor_pipeline = Pipeline(stages=[VectorAssembler(inputCols=FEATURE_COLUMNS,outputCol="features"),regressor])
 
 print("Training GBTRegressor...")
-regressor_model = regressor_pipeline.fit(train)
+regressor_model = regressor_pipeline.fit(train_robust)
 
 #7. Evaluate regressor
 regression_predictions = regressor_model.transform(validation)
