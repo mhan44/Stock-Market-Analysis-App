@@ -96,4 +96,6 @@ hdfs dfs -put /mnt/e/DATA603/Stock-Market-Analysis-App/data/alpaca_data /stocks/
 hdfs dfs -ls /stocks/raw/alpaca_data
 hdfs dfs -count -h /stocks/raw/alpaca_data
 
-16. 
+16. Run acquisition.py to aggregate minute-bars into daily bars and created the cleaned HDFS dataset in the /daily directory
+
+17. Run features.py to create crucial analytical features used for modeling, and partitioning the dataset into train/val/test
