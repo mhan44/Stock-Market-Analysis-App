@@ -6,6 +6,7 @@ from pathlib import Path
 import pandas as pd
 import plotly.express as px
 import streamlit as st
+import json 
 
 #1. Page config
 st.set_page_config(page_title="Stock Market Analysis", layout="wide")
@@ -17,6 +18,20 @@ DATA_DIR = Path(__file__).resolve().parent / "data"
 HISTORY_PATH = DATA_DIR / "stock_history.csv"
 PREDICTIONS_PATH = DATA_DIR / "predictions.csv"
 ANNUAL_PATH = DATA_DIR / "annual_returns.csv" #Load annual stock returns
+METRICS_PATH = DATA_DIR / "model_metrics.json" #Load model evaluation metrics
+
+@st.cache_data
+def load_metrics(path, modified_time):
+    with open(path, "r", encoding="utf-8") as file:
+        return json.load(file)
+
+if METRICS_PATH.exists():
+    model_metrics = load_metrics(
+        str(METRICS_PATH),
+        METRICS_PATH.stat().st_mtime
+    )
+else:
+    model_metrics = None
 
 @st.cache_data
 def load_annual_returns(path, modified_time):
@@ -195,7 +210,7 @@ with overview_tab:
             f"{historical_return:+.2f}%"
         )
 
-        #Illustrative annualized forecast from predicted five-session return
+        #Illustrative annualized forecast from predicted five-day return
         st.subheader("Illustrative Annualized Model Forecast")
 
         if not stock_prediction.empty:
@@ -208,9 +223,8 @@ with overview_tab:
                 )
 
                 st.caption(
-                    "Assumes the predicted five-session return repeats and compounds "
-                    "throughout 252 trading sessions. This is a hypothetical projection, "
-                    "not a validated one-year forecast. Dividends are excluded."
+                    "Assumes the predicted five-day return repeats and compounds "
+                    "throughout 252 trading days (hypothetical)."
                 )
 
             else:
@@ -239,22 +253,77 @@ with chart_tab:
     cutoff = latest_date - pd.Timedelta(days=days[period])
     chart_data = stock_data[stock_data["trade_date"] >= cutoff]
 
+    #Historical stock prices
     fig = px.line(
         chart_data,
         x="trade_date",
         y="close",
-        title=f"{symbol} Closing Price — {period}",
+        title=f"{symbol} Historical Prices and Five-Day Forecast",
         labels={
             "trade_date": "Trading Date",
             "close": "Closing Price (USD)"
         }
     )
 
-    fig.update_layout(hovermode="x unified")
+    fig.update_traces(name="Historical Close", showlegend=True)
+
+    #Add predicted closing price to historical chart
+    stock_prediction = predictions[predictions["symbol"] == symbol] if not predictions.empty else pd.DataFrame()
+
+    if not stock_prediction.empty:
+        result = stock_prediction.iloc[0]
+
+        prediction_date = result["prediction_date"]
+        predicted_close = result["predicted_close_5d"]
+        predicted_return = result["predicted_return_5d_percent"]
+
+        #Plot only if predictions correspond to the latest historical record
+        if (
+            pd.notna(predicted_close)
+            and pd.Timestamp(prediction_date).normalize() == pd.Timestamp(latest_date).normalize()
+        ):
+            #Approximate fifth future trading day (weekdays only)
+            future_date = latest_date + pd.offsets.BDay(5)
+
+            #Dashed line connecting latest closing price to predicted price
+            fig.add_scatter(
+                x=[latest_date, future_date],
+                y=[latest_close, predicted_close],
+                mode="lines+markers",
+                name="Five-Day Forecast",
+                line=dict(color="orange", width=3, dash="dash"),
+                marker=dict(size=9, color="orange"),
+                hovertemplate="Date: %{x}<br>Price: $%{y:.2f}<extra>Forecast</extra>"
+            )
+
+            #Mark where historical observations end
+            fig.add_vline(
+                x=latest_date.timestamp() * 1000,
+                line_dash="dot",
+                line_color="gray"
+            )
+
+            st.caption(
+                f"Predicted five-day return: {predicted_return:+.2f}% | "
+                f"Predicted closing price: ${predicted_close:,.2f}"
+            )
+
+        else:
+            st.warning("Prediction data is outdated or unavailable. Regenerate predictions.csv.")
+
+    fig.update_layout(
+        hovermode="x unified",
+        xaxis_title="Trading Date",
+        yaxis_title="Closing Price (USD)",
+        legend_title="Data Type"
+    )
 
     st.plotly_chart(fig, use_container_width=True)
 
-    st.caption(f"Historical closing prices through {latest_date:%Y-%m-%d}. Data is not real-time.")
+    st.caption(
+        f"Historical prices through {latest_date:%Y-%m-%d}. "
+        "Endpoint is ~5 trading days ahead, holidays not accounted for. Prediction is not real-time."
+    )
 
     with st.expander("View Historical Records"):
         st.dataframe(
@@ -324,6 +393,149 @@ with methodology_tab:
     st.write("**Prediction horizon:** Five trading sessions (days)")
     st.write("**Training period:** 2016–2022")
     st.write("**Validation period:** 2023–2024")
+    st.write("**Testing period:** 2025–2026")
+
+    if model_metrics is not None:
+        #Final test performance
+        st.divider()
+        st.subheader("Model Evaluation — Final Test Set")
+
+        classification = model_metrics.get("classification", {})
+        regression = model_metrics.get("regression", {})
+
+        if classification:
+            col1, col2, col3 = st.columns(3)
+
+            with col1:
+                st.metric("Classification AUC", f"{classification['auc']:.4f}")
+
+            with col2:
+                st.metric("Classification Accuracy", f"{classification['accuracy']:.2%}")
+
+            with col3:
+                st.metric("Baseline Accuracy", f"{classification['baseline_accuracy']:.2%}")
+
+        #Regression performance compared against baseline
+        if regression:
+            comparison = pd.DataFrame({
+                "Model": ["GBTRegressor", "Zero-Return Baseline"],
+                "RMSE": [regression["rmse"], regression["baseline_rmse"]],
+                "MAE": [regression["mae"], regression["baseline_mae"]]
+            })
+
+            fig_regression = px.bar(
+                comparison.melt(id_vars="Model", var_name="Metric", value_name="Error"),
+                x="Metric",
+                y="Error",
+                color="Model",
+                barmode="group",
+                title="Regression Model vs. Baseline",
+                labels={"Error": "Error (percentage points)"}
+            )
+
+            st.plotly_chart(fig_regression, use_container_width=True)
+            st.caption("Lower regression error is better. All results shown are from the final test set.")
+
+        #Confusion matrix
+        st.divider()
+        st.subheader("Classification Confusion Matrix")
+
+        cm = model_metrics.get("confusion_matrix")
+
+        if cm is not None and all(key in cm for key in ["tn", "fp", "fn", "tp"]):
+            cm_values = [
+                [cm["tn"], cm["fp"]],
+                [cm["fn"], cm["tp"]]
+            ]
+
+            fig_cm = px.imshow(
+                cm_values,
+                x=["Predicted Decrease", "Predicted Increase"],
+                y=["Actual Decrease", "Actual Increase"],
+                text_auto=True,
+                color_continuous_scale="Blues",
+                title="GBTClassifier Confusion Matrix"
+            )
+
+            fig_cm.update_layout(xaxis_title="Predicted Class", yaxis_title="Actual Class")
+            st.plotly_chart(fig_cm, use_container_width=True)
+
+        else:
+            st.info("Confusion matrix not found in model_metrics.json.")
+
+        #ROC curve
+        st.divider()
+        st.subheader("Receiver Operating Characteristic (ROC)")
+
+        roc_data = pd.DataFrame(model_metrics.get("roc_curve", []))
+
+        if not roc_data.empty and {"fpr", "tpr"}.issubset(roc_data.columns):
+            auc = classification.get("auc")
+            title = f"GBTClassifier ROC Curve (AUC = {auc:.4f})" if auc is not None else "GBTClassifier ROC Curve"
+
+            fig_roc = px.line(
+                roc_data,
+                x="fpr",
+                y="tpr",
+                title=title,
+                labels={"fpr": "False Positive Rate", "tpr": "True Positive Rate"}
+            )
+
+            fig_roc.add_scatter(
+                x=[0, 1],
+                y=[0, 1],
+                mode="lines",
+                name="Random Classifier",
+                line=dict(dash="dash", color="gray")
+            )
+
+            fig_roc.update_layout(xaxis_range=[0, 1], yaxis_range=[0, 1])
+            st.plotly_chart(fig_roc, use_container_width=True)
+            st.caption("The ROC curve uses binned probability scores; the diagonal represents random ranking.")
+
+        else:
+            st.info("ROC curve not found in model_metrics.json.")
+
+        #Feature importance
+        st.divider()
+        st.subheader("Model Feature Importance")
+
+        importance = model_metrics.get("feature_importance", {})
+
+        if "classifier" in importance and "regressor" in importance:
+            col1, col2 = st.columns(2)
+
+            with col1:
+                cls_importance = pd.DataFrame(importance["classifier"]).sort_values("importance")
+                fig_cls = px.bar(
+                    cls_importance,
+                    x="importance",
+                    y="feature",
+                    orientation="h",
+                    title="GBTClassifier Feature Importance",
+                    labels={"importance": "Importance Score", "feature": "Feature"}
+                )
+                st.plotly_chart(fig_cls, use_container_width=True)
+
+            with col2:
+                reg_importance = pd.DataFrame(importance["regressor"]).sort_values("importance")
+                fig_reg = px.bar(
+                    reg_importance,
+                    x="importance",
+                    y="feature",
+                    orientation="h",
+                    title="GBTRegressor Feature Importance",
+                    labels={"importance": "Importance Score", "feature": "Feature"}
+                )
+                st.plotly_chart(fig_reg, use_container_width=True)
+
+            st.caption("Feature importance measures relative contributions to tree splits, not causal effects.")
+
+        else:
+            st.info("Feature importance data not found in model_metrics.json.")
+
+    else:
+        st.info("Model metrics unavailable. Run model/final_test.py to generate model_metrics.json.")
 
     st.warning(
         "Predictions are experimental and produced for educational purposes only."
