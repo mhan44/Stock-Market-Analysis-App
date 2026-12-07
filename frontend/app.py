@@ -162,8 +162,7 @@ with overview_tab:
         st.write(f"**Reason:** {explanation}")
 
         st.warning(
-            "This recommendation is generated using experimental machine learning models "
-            "and simplified decision rules. It is not financial advice."
+            "This recommendation is generated using experimental ML models and simple rules for educational use only."
         )
 
     st.divider()
@@ -196,21 +195,29 @@ with overview_tab:
             f"{historical_return:+.2f}%"
         )
 
-    #Illustrative annualized forecast from predicted five-day return
-    if not stock_prediction.empty:
-        if pd.notna(return_5d) and return_5d > -100:
-            annualized_return = 100.0 * ((1.0 + return_5d / 100.0) ** (252.0 / 5.0) - 1.0)
+        #Illustrative annualized forecast from predicted five-session return
+        st.subheader("Illustrative Annualized Model Forecast")
 
-            with st.expander("Illustrative Annualized Model Forecast"):
+        if not stock_prediction.empty:
+            if pd.notna(return_5d) and return_5d > -100:
+                annualized_return = 100.0 * ((1.0 + return_5d / 100.0) ** (252.0 / 5.0) - 1.0)
+
                 st.metric(
-                    "Estimated Annual Yield",
+                    "Annualized Return Estimate",
                     f"{annualized_return:+,.2f}%"
                 )
 
-                st.warning(
-                    "Estimate assumes the predicted 5d return repeats "
-                    "and compounds over 252 trading days (purely hypothetical)."
+                st.caption(
+                    "Assumes the predicted five-session return repeats and compounds "
+                    "throughout 252 trading sessions. This is a hypothetical projection, "
+                    "not a validated one-year forecast. Dividends are excluded."
                 )
+
+            else:
+                st.info("Annualized forecast unavailable for this stock.")
+
+        else:
+            st.info("Annualized forecast unavailable without model predictions.")
 
 #6. Historical prices
 with chart_tab:
